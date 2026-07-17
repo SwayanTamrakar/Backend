@@ -13,7 +13,9 @@ public class UserMapper {
                 user.getEmail(),
                 user.getPassword(),
                 user.getContact(),
-                user.getAddress()
+                user.getAddress(),
+                user.getRole(),
+                user.getAuthProvider()
         );
     }
 
@@ -25,7 +27,9 @@ public class UserMapper {
                 userDTO.getEmail(),
                 userDTO.getPassword(),
                 userDTO.getContact(),
-                userDTO.getAddress()
+                userDTO.getAddress(),
+                userDTO.getRole(),
+                userDTO.getAuthProvider()
         );
     }
 }

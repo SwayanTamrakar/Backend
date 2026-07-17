@@ -1,5 +1,7 @@
 package com.cvinsight.dtos;
 
+import com.cvinsight.entities.enums.AuthProvider;
+import com.cvinsight.entities.enums.Role;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
@@ -12,4 +14,10 @@ public class RegisterRequest {
 
     @NotBlank
     private String password;
+
+    private String username;
+
+    private Role role;
+
+    private AuthProvider authProvider;
 }
