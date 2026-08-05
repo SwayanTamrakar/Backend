@@ -18,39 +18,40 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
 
-    // Create Users
     @Override
     public UserDTO createUser(UserDTO userDTO) {
         User user = UserMapper.toEntity(userDTO);
+        if (user.getStatus() == null) {
+            user.setStatus("Active");
+        }
         User savedUser = userRepository.save(user);
         return UserMapper.toDTO(savedUser);
     }
 
-    // Get User By ID
     @Override
     public UserDTO getUserById(Long id) {
-        User user = userRepository.findById(id).
-                orElseThrow(() -> new ResourceNotFoundException("USER ID NOT FOUND"));
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("USER ID NOT FOUND"));
         return UserMapper.toDTO(user);
     }
 
-    // Update User
     @Override
     public UserDTO updateUser(Long id, UserDTO userDTO) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("USER ID NOT FOUND"));
 
-        user.setUsername(userDTO.getUsername());
-        user.setEmail(userDTO.getEmail());
-        user.setPassword(userDTO.getPassword());
-        user.setContact(userDTO.getContact());
-        user.setAddress(userDTO.getAddress());
+        if (userDTO.getUsername() != null) user.setUsername(userDTO.getUsername());
+        if (userDTO.getEmail() != null) user.setEmail(userDTO.getEmail());
+        if (userDTO.getContact() != null) user.setContact(userDTO.getContact());
+        if (userDTO.getAddress() != null) user.setAddress(userDTO.getAddress());
+        if (userDTO.getProfileImage() != null) user.setProfileImage(userDTO.getProfileImage());
+        if (userDTO.getStatus() != null) user.setStatus(userDTO.getStatus());
+        if (userDTO.getRole() != null) user.setRole(userDTO.getRole());
+        if (userDTO.getSubscriptionPlan() != null) user.setSubscriptionPlan(userDTO.getSubscriptionPlan());
 
-        User updatedUser = userRepository.save(user);
-        return UserMapper.toDTO(updatedUser);
+        return UserMapper.toDTO(userRepository.save(user));
     }
 
-    // Delete User
     @Override
     public void deleteUser(Long id) {
         User user = userRepository.findById(id)
@@ -58,10 +59,8 @@ public class UserServiceImpl implements UserService {
         userRepository.delete(user);
     }
 
-    // Get ALl Users
     @Override
     public List<UserDTO> getAllUsers() {
-        List<User>  users = userRepository.findAll();
-        return users.stream().map(UserMapper::toDTO).collect(Collectors.toList());
+        return userRepository.findAll().stream().map(UserMapper::toDTO).collect(Collectors.toList());
     }
 }

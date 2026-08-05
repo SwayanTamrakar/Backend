@@ -1,0 +1,12 @@
+# Copy this file to application-local.properties and fill in your values.
+# application-local.properties is gitignored — never commit real secrets.
+
+gemini.api.key=YOUR_GEMINI_API_KEY_HERE
+# gemini.model=gemini-3.5-flash
+
+# Stripe (https://dashboard.stripe.com/apikeys) — use sk_test_... for test mode
+# stripe.secret.key=sk_test_YOUR_KEY
+
+# Optional DB overrides if not using env vars:
+# spring.datasource.username=root
+# spring.datasource.password=YOUR_MYSQL_PASSWORD

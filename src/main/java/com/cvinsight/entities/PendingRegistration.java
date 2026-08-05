@@ -29,9 +29,11 @@ public class PendingRegistration {
     private String password;
 
     @Enumerated(EnumType.STRING)
+    @Column(length = 32)
     private Role role;
 
     @Enumerated(EnumType.STRING)
+    @Column(length = 32)
     private AuthProvider authProvider;
 
     private String otp;

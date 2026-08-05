@@ -2,6 +2,7 @@ package com.cvinsight.security;
 
 import com.cvinsight.entities.User;
 import com.cvinsight.respositories.UserRepository;
+import com.cvinsight.services.SessionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -14,38 +15,25 @@ import java.io.IOException;
 
 @Component
 @RequiredArgsConstructor
-public class OAuth2SuccessHandler
-        implements AuthenticationSuccessHandler {
+public class OAuth2SuccessHandler implements AuthenticationSuccessHandler {
 
     private final JwtService jwtService;
-
     private final UserRepository userRepository;
+    private final SessionService sessionService;
 
     @Override
     public void onAuthenticationSuccess(
             HttpServletRequest request,
             HttpServletResponse response,
-            Authentication authentication)
-            throws IOException {
+            Authentication authentication
+    ) throws IOException {
+        OAuth2User oauthUser = (OAuth2User) authentication.getPrincipal();
+        String email = oauthUser.getAttribute("email");
 
-        OAuth2User oauthUser =
-                (OAuth2User)
-                        authentication.getPrincipal();
-
-        String email =
-                oauthUser.getAttribute("email");
-
-        User user =
-                userRepository
-                        .findByEmail(email)
-                        .orElseThrow();
-
+        User user = userRepository.findByEmail(email).orElseThrow();
         String token = jwtService.generateToken(user);
+        sessionService.createSession(user, token, request);
 
-        response.sendRedirect(
-                "http://localhost:5173" +
-                        "/oauth-success?token=" +
-                        token
-        );
+        response.sendRedirect("http://localhost:5173/oauth-success?token=" + token);
     }
 }

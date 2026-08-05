@@ -31,3 +31,10 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Uploaded resumes ###
+uploads/
+
+### Local secrets (never commit) ###
+src/main/resources/application-local.properties
+

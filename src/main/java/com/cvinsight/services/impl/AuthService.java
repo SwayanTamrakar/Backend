@@ -4,6 +4,7 @@ import com.cvinsight.dtos.*;
 import com.cvinsight.entities.PendingRegistration;
 import com.cvinsight.entities.User;
 import com.cvinsight.entities.enums.AuthProvider;
+import com.cvinsight.entities.enums.Role;
 import com.cvinsight.exceptions.ResourceNotFoundException;
 import com.cvinsight.mapper.UserMapper;
 import com.cvinsight.respositories.PendingRegistrationRepository;
@@ -34,48 +35,75 @@ public class AuthService {
     private final OtpService otpService;
     private final EmailService emailService;
 
-    // Registration
-    public String register(RegisterRequest request) throws BadRequestException {
-
-        if (repository.findByEmail(request.getEmail()).isPresent()) {
-            throw new BadRequestException(
-                    "Email already exists."
-            );
+    // Registration — always persists pending (and users when email is unavailable)
+    public RegisterResponse register(RegisterRequest request) throws BadRequestException {
+        if (request.getEmail() == null || request.getEmail().isBlank()) {
+            throw new BadRequestException("Email is required.");
+        }
+        if (request.getPassword() == null || request.getPassword().isBlank()) {
+            throw new BadRequestException("Password is required.");
         }
 
-        pendingRepository.deleteByEmail(request.getEmail());
+        String email = request.getEmail().trim().toLowerCase();
+
+        if (repository.findByEmail(email).isPresent()) {
+            throw new BadRequestException("Email already exists.");
+        }
+
+        pendingRepository.deleteByEmail(email);
 
         String otp = otpService.generateOtp();
+        Role role = request.getRole() == null ? Role.CANDIDATE : request.getRole();
+        String username = request.getUsername() == null || request.getUsername().isBlank()
+                ? email
+                : request.getUsername().trim();
 
-        PendingRegistration pending =
-                PendingRegistration.builder()
-                        .username(request.getUsername())
-                        .email(request.getEmail())
-                        .password(passwordEncoder.encode(request.getPassword()))
-                        .role(request.getRole())
-                        .authProvider(AuthProvider.LOCAL)
-                        .otp(otp)
-                        .expiryTime(LocalDateTime.now().plusMinutes(5))
-                        .attempts(0)
-                        .resendAvailableAt(
-                                LocalDateTime.now()
-                                        .plusSeconds(60)
-                        )
-                        .build();
+        PendingRegistration pending = PendingRegistration.builder()
+                .username(username)
+                .email(email)
+                .password(passwordEncoder.encode(request.getPassword()))
+                .role(role)
+                .authProvider(AuthProvider.LOCAL)
+                .otp(otp)
+                .expiryTime(LocalDateTime.now().plusMinutes(5))
+                .attempts(0)
+                .resendAvailableAt(LocalDateTime.now().plusSeconds(60))
+                .build();
 
         pendingRepository.save(pending);
 
-        emailService.sendOtp(
-                request.getEmail(),
-                otp
-        );
+        boolean emailSent = emailService.sendOtp(email, otp);
 
-        return "OTP sent successfully.";
+        if (emailSent) {
+            return RegisterResponse.builder()
+                    .message("OTP sent successfully. Check your email.")
+                    .requiresOtp(true)
+                    .build();
+        }
+
+        // Mail is not configured (common in local/dev) — still create the account in `users`
+        // so registration never fails with a 500 server error.
+        User user = User.builder()
+                .username(pending.getUsername())
+                .email(pending.getEmail())
+                .password(pending.getPassword())
+                .role(pending.getRole() == null ? Role.CANDIDATE : pending.getRole())
+                .authProvider(AuthProvider.LOCAL)
+                .status("Active")
+                .build();
+        repository.save(user);
+        pendingRepository.delete(pending);
+
+        return RegisterResponse.builder()
+                .message("Account created and saved to the database. You can sign in now.")
+                .requiresOtp(false)
+                .build();
     }
 
     public AuthResponse verify(VerifyDTO request) throws BadRequestException {
+        String email = request.getEmail() == null ? "" : request.getEmail().trim().toLowerCase();
 
-        PendingRegistration pending = pendingRepository.findByEmail(request.getEmail())
+        PendingRegistration pending = pendingRepository.findByEmail(email)
                 .orElseThrow(() -> new BadRequestException("OTP not found."));
 
         if (pending.getExpiryTime()
@@ -120,8 +148,9 @@ public class AuthService {
                         .username(pending.getUsername())
                         .email(pending.getEmail())
                         .password(pending.getPassword())
-                        .role(pending.getRole())
+                        .role(pending.getRole() == null ? Role.CANDIDATE : pending.getRole())
                         .authProvider(AuthProvider.LOCAL)
+                        .status("Active")
                         .build();
 
         repository.save(user);
@@ -186,25 +215,26 @@ public class AuthService {
 
         pendingRepository.save(pending);
 
-        emailService.sendOtp(
-                pending.getEmail(),
-                otp
-        );
-
+        boolean sent = emailService.sendOtp(pending.getEmail(), otp);
+        if (!sent) {
+            return "Email could not be sent. Use this OTP: " + otp;
+        }
         return "OTP resent successfully.";
     }
 
     public AuthResponse login(LoginRequest request) {
 
+        String email = request.getEmail() == null ? "" : request.getEmail().trim().toLowerCase();
+
         authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
-                        request.getEmail(),
+                        email,
                         request.getPassword()
                 )
         );
 
-        User user = repository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new ResourceNotFoundException("User with given email not found:" + request.getEmail()));
+        User user = repository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User with given email not found:" + email));
 
         String token = jwtService.generateToken(user);
 

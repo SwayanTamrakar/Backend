@@ -2,34 +2,43 @@ package com.cvinsight.mapper;
 
 import com.cvinsight.dtos.UserDTO;
 import com.cvinsight.entities.User;
+import com.cvinsight.entities.enums.Role;
 
 public class UserMapper {
 
-    // User Entity - User DTO Convert
-    public static UserDTO toDTO (User user){
-        return new UserDTO(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail(),
-                user.getPassword(),
-                user.getContact(),
-                user.getAddress(),
-                user.getRole(),
-                user.getAuthProvider()
-        );
+    public static UserDTO toDTO(User user) {
+        if (user == null) {
+            return null;
+        }
+        return UserDTO.builder()
+                .id(user.getId())
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .contact(user.getContact())
+                .address(user.getAddress())
+                .profileImage(user.getProfileImage())
+                .status(user.getStatus() == null ? "Active" : user.getStatus())
+                .subscriptionPlan(user.getSubscriptionPlan())
+                .role(user.getRole() == null ? Role.CANDIDATE : user.getRole())
+                .authProvider(user.getAuthProvider())
+                .build();
     }
 
-    // User DTO - User Entity Convert
-    public static User toEntity(UserDTO userDTO){
-        return new User(
-                userDTO.getId(),
-                userDTO.getUsername(),
-                userDTO.getEmail(),
-                userDTO.getPassword(),
-                userDTO.getContact(),
-                userDTO.getAddress(),
-                userDTO.getRole(),
-                userDTO.getAuthProvider()
-        );
+    public static User toEntity(UserDTO dto) {
+        if (dto == null) {
+            return null;
+        }
+        return User.builder()
+                .id(dto.getId())
+                .username(dto.getUsername())
+                .email(dto.getEmail())
+                .contact(dto.getContact())
+                .address(dto.getAddress())
+                .profileImage(dto.getProfileImage())
+                .status(dto.getStatus() == null ? "Active" : dto.getStatus())
+                .subscriptionPlan(dto.getSubscriptionPlan())
+                .role(dto.getRole() == null ? Role.CANDIDATE : dto.getRole())
+                .authProvider(dto.getAuthProvider())
+                .build();
     }
 }

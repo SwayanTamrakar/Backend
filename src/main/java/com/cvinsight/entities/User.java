@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @Builder
 @Entity
+@Table(name = "users")
 public class User {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -24,13 +25,27 @@ public class User {
     private String email;
 
     private String password;
-    @Column(length = 10)
+
+    @Column(length = 20)
     private String contact;
+
     private String address;
 
+    /** Base64 data URLs need LONGTEXT; Hibernate update does not widen existing VARCHAR columns. */
+    @Lob
+    @Column(columnDefinition = "LONGTEXT")
+    private String profileImage;
+
+    @Builder.Default
+    private String status = "Active";
+
+    private String subscriptionPlan;
+
     @Enumerated(EnumType.STRING)
+    @Column(length = 32)
     private Role role;
 
     @Enumerated(EnumType.STRING)
+    @Column(length = 32)
     private AuthProvider authProvider;
 }

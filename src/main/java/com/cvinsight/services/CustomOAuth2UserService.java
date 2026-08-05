@@ -47,7 +47,8 @@ public class CustomOAuth2UserService
                                     AuthProvider.GOOGLE
                             );
 
-                            newUser.setRole(Role.USER);
+                            newUser.setRole(Role.CANDIDATE);
+                            newUser.setStatus("Active");
 
                             return userRepository.save(
                                     newUser
