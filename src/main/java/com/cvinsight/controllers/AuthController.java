@@ -7,6 +7,8 @@ import com.cvinsight.mapper.UserMapper;
 import com.cvinsight.respositories.UserRepository;
 import com.cvinsight.services.SessionService;
 import com.cvinsight.services.impl.AuthService;
+import com.cvinsight.config.GoogleOAuthProperties;
+import com.cvinsight.config.MailProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +19,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/auth")
@@ -27,6 +30,18 @@ public class AuthController {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final SessionService sessionService;
+    private final GoogleOAuthProperties googleOAuthProperties;
+    private final MailProperties mailProperties;
+
+    @GetMapping("/google/enabled")
+    public ResponseEntity<Map<String, Boolean>> googleEnabled() {
+        return ResponseEntity.ok(Map.of("enabled", googleOAuthProperties.isConfigured()));
+    }
+
+    @GetMapping("/otp/enabled")
+    public ResponseEntity<Map<String, Boolean>> otpEnabled() {
+        return ResponseEntity.ok(Map.of("enabled", mailProperties.isConfigured()));
+    }
 
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@RequestBody RegisterRequest request) throws BadRequestException {
@@ -60,7 +75,7 @@ public class AuthController {
     }
 
     @PostMapping("/resend-otp")
-    public ResponseEntity<String> resendOtp(@RequestBody ResendDTO request) throws BadRequestException {
+    public ResponseEntity<ResendOtpResponse> resendOtp(@RequestBody ResendDTO request) throws BadRequestException {
         return ResponseEntity.ok(authService.resendOtp(request));
     }
 

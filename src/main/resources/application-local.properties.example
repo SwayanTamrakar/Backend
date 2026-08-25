@@ -2,11 +2,36 @@
 # application-local.properties is gitignored — never commit real secrets.
 
 gemini.api.key=YOUR_GEMINI_API_KEY_HERE
-# gemini.model=gemini-3.5-flash
+# gemini.model=gemini-3.6-flash
 
-# Stripe (https://dashboard.stripe.com/apikeys) — use sk_test_... for test mode
-# stripe.secret.key=sk_test_YOUR_KEY
+# Google OAuth (https://console.cloud.google.com/apis/credentials)
+# Create an OAuth 2.0 Client ID (Web application) with:
+#   Authorized redirect URI: http://localhost:8080/login/oauth2/code/google
+# Then paste Client ID / Client Secret below (or set env vars id / secret).
+id=YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com
+secret=YOUR_GOOGLE_CLIENT_SECRET
 
-# Optional DB overrides if not using env vars:
+# Khalti sandbox (https://test-admin.khalti.com) — live_secret_key from test merchant dashboard
+# app.khalti.secret-key=live_secret_key_YOUR_SANDBOX_KEY
+# app.khalti.base-url=https://dev.khalti.com/api/v2
+# app.khalti.simulate-payments=false
+# app.khalti.return-url=http://localhost:5173/payment/success
+# app.khalti.website-url=http://localhost:5173
+
+# eSewa sandbox defaults to official EPAYTEST credentials in application.properties
+# esewa.success.url=http://localhost:5173/payment/success
+# esewa.failure.url=http://localhost:5173/payment/failure
+
+# MAIL (Gmail app password) — required for OTP email verification
+# username=your.email@gmail.com
+# password=YOUR_GMAIL_APP_PASSWORD
+
 # spring.datasource.username=root
 # spring.datasource.password=YOUR_MYSQL_PASSWORD
+
+# Cloudinary (https://console.cloudinary.com) — required for profile photos
+# cloudinary.cloud-name=YOUR_CLOUD_NAME
+# cloudinary.api-key=YOUR_API_KEY
+# cloudinary.api-secret=YOUR_API_SECRET
+# Or use a single URL instead of the three fields above:
+# cloudinary.url=cloudinary://API_KEY:API_SECRET@CLOUD_NAME

@@ -15,4 +15,6 @@ public class ConversationResponse {
     private String otherName;
     private String lastMessage;
     private String updatedAt;
+    /** Unread messages for the current user in this conversation. */
+    private int unreadCount;
 }

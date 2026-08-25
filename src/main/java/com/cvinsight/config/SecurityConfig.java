@@ -33,6 +33,7 @@ public class SecurityConfig {
     private final JwtAuthFilter jwtAuthFilter;
     private final CustomOAuth2UserService oauthService;
     private final OAuth2SuccessHandler successHandler;
+    private final GoogleOAuthProperties googleOAuthProperties;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -45,7 +46,14 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/actuator/health", "/error").permitAll()
-                        .requestMatchers("/auth/register", "/auth/login", "/auth/verify", "/auth/resend-otp").permitAll()
+                        .requestMatchers(
+                                "/auth/register",
+                                "/auth/login",
+                                "/auth/verify",
+                                "/auth/resend-otp",
+                                "/auth/google/enabled",
+                                "/auth/otp/enabled"
+                        ).permitAll()
                         .requestMatchers("/oauth2/**", "/login/oauth2/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/jobs").hasAnyRole("RECRUITER", "ADMIN")
@@ -85,12 +93,16 @@ public class SecurityConfig {
                             response.getWriter().write(
                                     "{\"message\":\"You do not have permission to do this.\"}");
                         })
-                )
-                .oauth2Login(oauth -> oauth
-                        .userInfoEndpoint(user -> user.userService(oauthService))
-                        .successHandler(successHandler)
-                )
-                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+                );
+
+        if (googleOAuthProperties.isConfigured()) {
+            http.oauth2Login(oauth -> oauth
+                    .userInfoEndpoint(user -> user.userService(oauthService))
+                    .successHandler(successHandler)
+            );
+        }
+
+        http.addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }

@@ -9,6 +9,7 @@ import com.cvinsight.entities.enums.AuthProvider;
 import com.cvinsight.exceptions.ResourceNotFoundException;
 import com.cvinsight.mapper.UserMapper;
 import com.cvinsight.respositories.UserRepository;
+import com.cvinsight.services.CloudinaryService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.apache.coyote.BadRequestException;
@@ -16,6 +17,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 
 @RestController
 @RequestMapping("/users")
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 public class ProfileController {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final CloudinaryService cloudinaryService;
 
     @GetMapping("/me")
     public ResponseEntity<UserDTO> me(Authentication authentication) {
@@ -48,7 +52,28 @@ public class ProfileController {
             @RequestBody AvatarRequest request
     ) {
         User user = currentUser(authentication);
-        user.setProfileImage(request.getImage());
+        String image = request.getImage();
+
+        if (image == null || image.isBlank()) {
+            cloudinaryService.deleteByPublicId(user.getProfileImagePublicId());
+            user.setProfileImage(null);
+            user.setProfileImagePublicId(null);
+            return ResponseEntity.ok(UserMapper.toDTO(userRepository.save(user)));
+        }
+
+        if (!image.startsWith("data:image/")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Avatar must be an image data URL"
+            );
+        }
+
+        CloudinaryService.UploadResult uploaded = cloudinaryService.uploadAvatar(
+                image,
+                user.getId() != null ? user.getId().toString() : user.getEmail()
+        );
+        user.setProfileImage(uploaded.secureUrl());
+        user.setProfileImagePublicId(uploaded.publicId());
         return ResponseEntity.ok(UserMapper.toDTO(userRepository.save(user)));
     }
 

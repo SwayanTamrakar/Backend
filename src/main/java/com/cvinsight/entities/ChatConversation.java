@@ -30,6 +30,14 @@ public class ChatConversation {
     @Column(length = 1000)
     private String lastMessage;
 
+    /** Unread messages waiting for the recruiter participant. */
+    @Builder.Default
+    private int recruiterUnreadCount = 0;
+
+    /** Unread messages waiting for the candidate participant. */
+    @Builder.Default
+    private int candidateUnreadCount = 0;
+
     @Builder.Default
     private LocalDateTime updatedAt = LocalDateTime.now();
 

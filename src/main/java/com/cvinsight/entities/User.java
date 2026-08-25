@@ -31,10 +31,13 @@ public class User {
 
     private String address;
 
-    /** Base64 data URLs need LONGTEXT; Hibernate update does not widen existing VARCHAR columns. */
-    @Lob
-    @Column(columnDefinition = "LONGTEXT")
+    /** Cloudinary secure URL (not base64). */
+    @Column(length = 512)
     private String profileImage;
+
+    /** Cloudinary public_id for replace/delete. */
+    @Column(length = 255)
+    private String profileImagePublicId;
 
     @Builder.Default
     private String status = "Active";

@@ -70,14 +70,6 @@ public class CandidateResumeController {
         }
 
         String email = user.getEmail();
-        int maxResumes = maxResumesFor(user);
-        if (maxResumes != Integer.MAX_VALUE
-                && resumeRepository.countByCandidateEmailIgnoreCase(email) >= maxResumes) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    resumeLimitMessage(user, maxResumes)
-            );
-        }
 
         String originalName = file.getOriginalFilename() == null ? "resume.pdf" : file.getOriginalFilename();
 
@@ -93,7 +85,14 @@ public class CandidateResumeController {
                 );
             }
 
-            boolean makePrimary = resumeRepository.countByCandidateEmailIgnoreCase(email) == 0;
+            // One resume per candidate: replace any existing files.
+            List<Resume> existing = resumeRepository
+                    .findAllByCandidateEmailIgnoreCaseOrderByPrimaryResumeDescUploadedAtDesc(email);
+            for (Resume old : existing) {
+                storageService.deleteIfPresent(old.getStoragePath());
+                resumeRepository.delete(old);
+            }
+
             String stored = storageService.store(email, originalName, bytes);
 
             Resume resume = Resume.builder()
@@ -105,7 +104,7 @@ public class CandidateResumeController {
                     .fileName(originalName)
                     .extractedText(extracted)
                     .storagePath(stored)
-                    .primaryResume(makePrimary)
+                    .primaryResume(true)
                     .uploadedAt(LocalDateTime.now())
                     .build();
             resume = resumeRepository.save(resume);
@@ -123,7 +122,7 @@ public class CandidateResumeController {
         }
     }
 
-    /** Back-compat: old single-upload endpoint now adds another resume. */
+    /** Back-compat: old single-upload endpoint. */
     @PostMapping(value = "/resume", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ResumeResponse> uploadLegacy(
             Authentication authentication,
@@ -140,15 +139,9 @@ public class CandidateResumeController {
         User user = ensureUser(authentication);
         Resume target = resumeRepository.findByIdAndCandidateEmailIgnoreCase(id, user.getEmail())
                 .orElseThrow(() -> new ResourceNotFoundException("Resume not found"));
-
-        List<Resume> all = resumeRepository
-                .findAllByCandidateEmailIgnoreCaseOrderByPrimaryResumeDescUploadedAtDesc(user.getEmail());
-        for (Resume resume : all) {
-            resume.setPrimaryResume(resume.getId().equals(target.getId()));
-        }
-        resumeRepository.saveAll(all);
-
-        return ResponseEntity.ok(all.stream().map(this::toResponse).toList());
+        target.setPrimaryResume(true);
+        resumeRepository.save(target);
+        return ResponseEntity.ok(List.of(toResponse(target)));
     }
 
     @DeleteMapping("/resumes/{id}")
@@ -160,17 +153,8 @@ public class CandidateResumeController {
         Resume resume = resumeRepository.findByIdAndCandidateEmailIgnoreCase(id, user.getEmail())
                 .orElseThrow(() -> new ResourceNotFoundException("Resume not found"));
 
-        boolean wasPrimary = resume.isPrimaryResume();
         storageService.deleteIfPresent(resume.getStoragePath());
         resumeRepository.delete(resume);
-
-        if (wasPrimary) {
-            resumeRepository.findFirstByCandidateEmailIgnoreCaseOrderByUploadedAtDesc(user.getEmail())
-                    .ifPresent(next -> {
-                        next.setPrimaryResume(true);
-                        resumeRepository.save(next);
-                    });
-        }
 
         return ResponseEntity.noContent().build();
     }
@@ -252,25 +236,5 @@ public class CandidateResumeController {
         }
         return userRepository.findByEmail(authentication.getName())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-    }
-
-    private int maxResumesFor(User user) {
-        String plan = user.getSubscriptionPlan() == null
-                ? ""
-                : user.getSubscriptionPlan().trim().toLowerCase(Locale.ROOT);
-        return switch (plan) {
-            case "enterprise" -> Integer.MAX_VALUE;
-            case "pro" -> 5;
-            default -> 1;
-        };
-    }
-
-    private String resumeLimitMessage(User user, int maxResumes) {
-        String plan = user.getSubscriptionPlan() == null || user.getSubscriptionPlan().isBlank()
-                ? "Starter"
-                : user.getSubscriptionPlan().trim();
-        return "Your " + plan + " plan allows " + maxResumes
-                + (maxResumes == 1 ? " resume." : " resumes.")
-                + " Delete one or upgrade your subscription.";
     }
 }

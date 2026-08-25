@@ -5,8 +5,8 @@ import com.cvinsight.entities.User;
 import com.cvinsight.exceptions.ResourceNotFoundException;
 import com.cvinsight.respositories.PaymentRecordRepository;
 import com.cvinsight.respositories.UserRepository;
-import com.cvinsight.services.StripePaymentService;
-import com.stripe.model.checkout.Session;
+import com.cvinsight.services.EsewaPaymentService;
+import com.cvinsight.services.KhaltiPaymentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -30,7 +29,8 @@ public class PaymentController {
 
     private final PaymentRecordRepository paymentRecordRepository;
     private final UserRepository userRepository;
-    private final StripePaymentService stripePaymentService;
+    private final KhaltiPaymentService khaltiPaymentService;
+    private final EsewaPaymentService esewaPaymentService;
 
     private static final Map<String, Integer> PLAN_AMOUNTS = Map.of(
             "pro", 999,
@@ -52,22 +52,48 @@ public class PaymentController {
         if (plan.equalsIgnoreCase(user.getSubscriptionPlan() == null ? "" : user.getSubscriptionPlan())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "You already have this subscription plan.");
         }
-        String pidx = "khalti_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        int amount = PLAN_AMOUNTS.get(plan);
+        String purchaseOrderId = "cvi-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
-        paymentRecordRepository.save(PaymentRecord.builder()
-                .userEmail(user.getEmail())
-                .plan(plan)
-                .gateway("khalti")
-                .reference(pidx)
-                .status("PENDING")
-                .amount(PLAN_AMOUNTS.get(plan))
-                .build());
+        if (!khaltiPaymentService.isConfigured()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Khalti is not configured. Set app.khalti.secret-key (or KHALTI_SECRET_KEY) from test-admin.khalti.com."
+            );
+        }
 
-        String paymentUrl = demoUrl("khalti", pidx, plan, PLAN_AMOUNTS.get(plan));
-        return ResponseEntity.ok(Map.of(
-                "paymentUrl", paymentUrl,
-                "pidx", pidx
-        ));
+        try {
+            KhaltiPaymentService.InitiateResult result = khaltiPaymentService.initiate(
+                    purchaseOrderId,
+                    "CV Insight " + PLAN_NAMES.get(plan) + " Plan",
+                    amount,
+                    user.getUsername(),
+                    user.getEmail(),
+                    user.getContact()
+            );
+
+            paymentRecordRepository.save(PaymentRecord.builder()
+                    .userEmail(user.getEmail())
+                    .plan(plan)
+                    .gateway("khalti")
+                    .reference(result.pidx())
+                    .status("PENDING")
+                    .amount(amount)
+                    .build());
+
+            Map<String, String> response = new LinkedHashMap<>();
+            response.put("paymentUrl", result.paymentUrl());
+            response.put("pidx", result.pidx());
+            response.put("mode", khaltiPaymentService.isSimulateMode() ? "simulate" : "sandbox");
+            return ResponseEntity.ok(response);
+        } catch (ResponseStatusException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Could not start Khalti payment: " + ex.getMessage()
+            );
+        }
     }
 
     @PostMapping("/esewa/init")
@@ -80,7 +106,7 @@ public class PaymentController {
         if (plan.equalsIgnoreCase(user.getSubscriptionPlan() == null ? "" : user.getSubscriptionPlan())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "You already have this subscription plan.");
         }
-        String transactionUuid = "esewa_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String transactionUuid = "cvi-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         int amount = PLAN_AMOUNTS.get(plan);
 
         paymentRecordRepository.save(PaymentRecord.builder()
@@ -92,86 +118,18 @@ public class PaymentController {
                 .amount(amount)
                 .build());
 
-        String actionUrl = demoUrl("esewa", transactionUuid, plan, amount);
-
-        Map<String, String> fields = new LinkedHashMap<>();
-        fields.put("amount", String.valueOf(amount));
-        fields.put("tax_amount", "0");
-        fields.put("total_amount", String.valueOf(amount));
-        fields.put("transaction_uuid", transactionUuid);
-        fields.put("product_code", "EPAYTEST");
-        fields.put("product_service_charge", "0");
-        fields.put("product_delivery_charge", "0");
-        fields.put("success_url", "http://localhost:5173/payment/success");
-        fields.put("failure_url", "http://localhost:5173/payment/failure");
-        fields.put("signed_field_names", "total_amount,transaction_uuid,product_code");
-        fields.put("signature", "demo");
+        if (!esewaPaymentService.isConfigured()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "eSewa sandbox is not configured."
+            );
+        }
 
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("actionUrl", actionUrl);
-        response.put("fields", fields);
+        response.put("actionUrl", esewaPaymentService.getFormUrl());
+        response.put("fields", esewaPaymentService.buildPaymentFields(transactionUuid, amount));
+        response.put("mode", "sandbox");
         return ResponseEntity.ok(response);
-    }
-
-    @PostMapping("/stripe/init")
-    public ResponseEntity<Map<String, String>> stripeInit(
-            Authentication authentication,
-            @RequestBody Map<String, String> body
-    ) {
-        User user = currentUser(authentication);
-        String plan = normalizePlan(body.get("plan"));
-        if (plan.equalsIgnoreCase(user.getSubscriptionPlan() == null ? "" : user.getSubscriptionPlan())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "You already have this subscription plan.");
-        }
-        String localRef = "stripe_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        int amount = PLAN_AMOUNTS.get(plan);
-
-        if (!stripePaymentService.isConfigured()) {
-            // Demo mode — same pattern as Khalti when Stripe keys are not set
-            paymentRecordRepository.save(PaymentRecord.builder()
-                    .userEmail(user.getEmail())
-                    .plan(plan)
-                    .gateway("stripe")
-                    .reference(localRef)
-                    .status("PENDING")
-                    .amount(amount)
-                    .build());
-            return ResponseEntity.ok(Map.of(
-                    "paymentUrl", demoUrl("stripe", localRef, plan, amount),
-                    "sessionId", localRef,
-                    "mode", "demo"
-            ));
-        }
-
-        try {
-            Session session = stripePaymentService.createCheckoutSession(
-                    plan,
-                    PLAN_NAMES.get(plan),
-                    amount,
-                    user.getEmail(),
-                    localRef
-            );
-
-            paymentRecordRepository.save(PaymentRecord.builder()
-                    .userEmail(user.getEmail())
-                    .plan(plan)
-                    .gateway("stripe")
-                    .reference(session.getId())
-                    .status("PENDING")
-                    .amount(amount)
-                    .build());
-
-            return ResponseEntity.ok(Map.of(
-                    "paymentUrl", session.getUrl(),
-                    "sessionId", session.getId(),
-                    "mode", "live"
-            ));
-        } catch (Exception ex) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY,
-                    "Could not start Stripe Checkout: " + ex.getMessage()
-            );
-        }
     }
 
     @PostMapping("/khalti/verify")
@@ -183,6 +141,26 @@ public class PaymentController {
         if (pidx == null || pidx.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "pidx is required");
         }
+
+        if (khaltiPaymentService.isConfigured()) {
+            try {
+                KhaltiPaymentService.LookupResult lookup = khaltiPaymentService.lookup(pidx);
+                if (!khaltiPaymentService.isCompleted(lookup)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "Khalti payment is not completed (status: " + lookup.status() + ")"
+                    );
+                }
+            } catch (ResponseStatusException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "Could not verify Khalti payment: " + ex.getMessage()
+                );
+            }
+        }
+
         return ResponseEntity.ok(completePayment(authentication.getName(), pidx));
     }
 
@@ -195,52 +173,35 @@ public class PaymentController {
         if (data == null || data.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "data is required");
         }
-        String reference = extractEsewaReference(data);
-        return ResponseEntity.ok(completePayment(authentication.getName(), reference));
-    }
 
-    @PostMapping("/stripe/verify")
-    public ResponseEntity<Map<String, Object>> stripeVerify(
-            Authentication authentication,
-            @RequestBody Map<String, String> body
-    ) {
-        String sessionId = body.get("sessionId");
-        if (sessionId == null || sessionId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sessionId is required");
-        }
-
-        // Real Stripe Checkout sessions start with cs_
-        if (stripePaymentService.isConfigured() && sessionId.startsWith("cs_")) {
+        String reference;
+        if (esewaPaymentService.isConfigured()) {
             try {
-                Session session = stripePaymentService.retrieveSession(sessionId);
-                String paymentStatus = session.getPaymentStatus() == null
-                        ? ""
-                        : session.getPaymentStatus().toLowerCase(Locale.ROOT);
-                if (!"paid".equals(paymentStatus)) {
+                EsewaPaymentService.CallbackData callback = esewaPaymentService.decodeCallback(data);
+                EsewaPaymentService.StatusResult status = esewaPaymentService.checkTransactionStatus(
+                        callback.transactionUuid(),
+                        callback.totalAmount()
+                );
+                if (!esewaPaymentService.isPaymentSuccessful(callback, status)) {
                     throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST,
-                            "Stripe payment is not completed yet (status: " + paymentStatus + ")"
+                            "eSewa payment is not completed (status: " + status.status() + ")"
                     );
                 }
-
-                Map<String, String> meta = stripePaymentService.metadata(session);
-                String email = meta.getOrDefault("userEmail", authentication.getName());
-                if (!email.equalsIgnoreCase(authentication.getName())) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Payment does not belong to this user");
-                }
-
-                return ResponseEntity.ok(completePayment(authentication.getName(), sessionId));
+                reference = callback.transactionUuid();
             } catch (ResponseStatusException ex) {
                 throw ex;
             } catch (Exception ex) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_GATEWAY,
-                        "Could not verify Stripe payment: " + ex.getMessage()
+                        "Could not verify eSewa payment: " + ex.getMessage()
                 );
             }
+        } else {
+            reference = extractEsewaReference(data);
         }
 
-        return ResponseEntity.ok(completePayment(authentication.getName(), sessionId));
+        return ResponseEntity.ok(completePayment(authentication.getName(), reference));
     }
 
     private Map<String, Object> completePayment(String email, String reference) {
@@ -251,7 +212,6 @@ public class PaymentController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Payment does not belong to this user");
         }
 
-        // Keep the original paid timestamp if the success page is reloaded.
         boolean alreadyPaid = "COMPLETED".equalsIgnoreCase(record.getStatus()) && record.getPaidAt() != null;
         if (!alreadyPaid) {
             record.setStatus("COMPLETED");
@@ -315,14 +275,6 @@ public class PaymentController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid plan. Use pro or enterprise.");
         }
         return normalized;
-    }
-
-    private String demoUrl(String gateway, String reference, String plan, int amount) {
-        return "http://localhost:5173/payment/demo"
-                + "?gateway=" + gateway
-                + "&reference=" + reference
-                + "&plan=" + plan
-                + "&amount=" + amount;
     }
 
     private User currentUser(Authentication authentication) {

@@ -11,6 +11,7 @@ import com.cvinsight.respositories.PendingRegistrationRepository;
 import com.cvinsight.respositories.UserRepository;
 import com.cvinsight.security.JwtService;
 import com.cvinsight.security.OtpService;
+import com.cvinsight.config.MailProperties;
 import com.cvinsight.services.EmailService;
 import lombok.RequiredArgsConstructor;
 import org.apache.coyote.BadRequestException;
@@ -34,8 +35,9 @@ public class AuthService {
     private final PendingRegistrationRepository pendingRepository;
     private final OtpService otpService;
     private final EmailService emailService;
+    private final MailProperties mailProperties;
 
-    // Registration — always persists pending (and users when email is unavailable)
+    // Registration — persists pending row; OTP only when mail is configured
     public RegisterResponse register(RegisterRequest request) throws BadRequestException {
         if (request.getEmail() == null || request.getEmail().isBlank()) {
             throw new BadRequestException("Email is required.");
@@ -72,6 +74,16 @@ public class AuthService {
 
         pendingRepository.save(pending);
 
+        if (!mailProperties.isConfigured()) {
+            User user = createUserFromPending(pending);
+            repository.save(user);
+            pendingRepository.delete(pending);
+            return RegisterResponse.builder()
+                    .message("Account created. You can sign in now.")
+                    .requiresOtp(false)
+                    .build();
+        }
+
         boolean emailSent = emailService.sendOtp(email, otp);
 
         if (emailSent) {
@@ -81,22 +93,21 @@ public class AuthService {
                     .build();
         }
 
-        // Mail is not configured (common in local/dev) — still create the account in `users`
-        // so registration never fails with a 500 server error.
-        User user = User.builder()
+        return RegisterResponse.builder()
+                .message("Email could not be sent. Use the verification code shown on the next screen.")
+                .requiresOtp(true)
+                .otp(otp)
+                .build();
+    }
+
+    private User createUserFromPending(PendingRegistration pending) {
+        return User.builder()
                 .username(pending.getUsername())
                 .email(pending.getEmail())
                 .password(pending.getPassword())
                 .role(pending.getRole() == null ? Role.CANDIDATE : pending.getRole())
                 .authProvider(AuthProvider.LOCAL)
                 .status("Active")
-                .build();
-        repository.save(user);
-        pendingRepository.delete(pending);
-
-        return RegisterResponse.builder()
-                .message("Account created and saved to the database. You can sign in now.")
-                .requiresOtp(false)
                 .build();
     }
 
@@ -143,15 +154,7 @@ public class AuthService {
             );
         }
 
-        User user =
-                User.builder()
-                        .username(pending.getUsername())
-                        .email(pending.getEmail())
-                        .password(pending.getPassword())
-                        .role(pending.getRole() == null ? Role.CANDIDATE : pending.getRole())
-                        .authProvider(AuthProvider.LOCAL)
-                        .status("Active")
-                        .build();
+        User user = createUserFromPending(pending);
 
         repository.save(user);
 
@@ -165,7 +168,7 @@ public class AuthService {
                 .build();
     }
 
-    public String resendOtp(
+    public ResendOtpResponse resendOtp(
             ResendDTO request
     ) throws BadRequestException {
 
@@ -217,9 +220,14 @@ public class AuthService {
 
         boolean sent = emailService.sendOtp(pending.getEmail(), otp);
         if (!sent) {
-            return "Email could not be sent. Use this OTP: " + otp;
+            return ResendOtpResponse.builder()
+                    .message("Email could not be sent. Use the verification code below.")
+                    .otp(otp)
+                    .build();
         }
-        return "OTP resent successfully.";
+        return ResendOtpResponse.builder()
+                .message("OTP resent successfully.")
+                .build();
     }
 
     public AuthResponse login(LoginRequest request) {

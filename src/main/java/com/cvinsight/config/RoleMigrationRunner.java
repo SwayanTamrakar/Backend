@@ -108,13 +108,20 @@ public class RoleMigrationRunner implements ApplicationRunner {
         }
     }
 
-    /** Avatar data URLs exceed VARCHAR/TEXT limits; Hibernate ddl-auto=update will not widen them. */
+    /**
+     * Avatars now live on Cloudinary; DB keeps only the URL.
+     * Clear legacy base64 blobs, then shrink the column to VARCHAR(512).
+     */
     private void widenProfileImageColumn() {
         try {
-            jdbcTemplate.execute("ALTER TABLE users MODIFY COLUMN profile_image LONGTEXT NULL");
-            log.info("Ensured users.profile_image is LONGTEXT");
+            jdbcTemplate.update(
+                    "UPDATE users SET profile_image = NULL " +
+                            "WHERE profile_image LIKE 'data:%' OR CHAR_LENGTH(profile_image) > 512"
+            );
+            jdbcTemplate.execute("ALTER TABLE users MODIFY COLUMN profile_image VARCHAR(512) NULL");
+            log.info("Ensured users.profile_image stores Cloudinary URLs (VARCHAR(512))");
         } catch (Exception ex) {
-            log.warn("Could not alter users.profile_image: {}", ex.getMessage());
+            log.warn("Could not migrate users.profile_image: {}", ex.getMessage());
         }
     }
 }

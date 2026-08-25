@@ -18,7 +18,7 @@ public class Resume {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** One candidate may have many resumes; uniqueness was removed for multi-upload. */
+    /** One candidate may have one resume; upload replaces the previous file. */
     private String candidateEmail;
 
     private String candidateName;

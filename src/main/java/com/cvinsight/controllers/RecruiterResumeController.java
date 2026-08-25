@@ -119,6 +119,28 @@ public class RecruiterResumeController {
                 .body(bytes);
     }
 
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@PathVariable Long id) {
+        Resume resume = resumeRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Resume not found"));
+
+        boolean wasPrimary = resume.isPrimaryResume();
+        String candidateEmail = resume.getCandidateEmail();
+
+        storageService.deleteIfPresent(resume.getStoragePath());
+        resumeRepository.delete(resume);
+
+        if (wasPrimary && candidateEmail != null && !candidateEmail.isBlank()) {
+            resumeRepository.findFirstByCandidateEmailIgnoreCaseOrderByUploadedAtDesc(candidateEmail)
+                    .ifPresent(next -> {
+                        next.setPrimaryResume(true);
+                        resumeRepository.save(next);
+                    });
+        }
+
+        return ResponseEntity.noContent().build();
+    }
+
     private ResumeResponse toResponse(Resume r) {
         return ResumeResponse.builder()
                 .id(r.getId())
