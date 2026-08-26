@@ -21,6 +21,22 @@ public class User {
 
     private String username;
 
+    /** Employer / organization name (recruiters). */
+    @Column(length = 255)
+    private String companyName;
+
+    /** Official company website (recruiters — reviewed by admin). */
+    @Column(length = 512)
+    private String companyWebsite;
+
+    /** Business / company registration number (optional, reviewed by admin). */
+    @Column(length = 128)
+    private String companyRegistrationNumber;
+
+    /** Set when admin rejects a company registration. */
+    @Column(length = 1000)
+    private String companyRejectionReason;
+
     @Column(unique = true)
     private String email;
 

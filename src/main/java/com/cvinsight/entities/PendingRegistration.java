@@ -23,6 +23,15 @@ public class PendingRegistration {
 
     private String username;
 
+    @Column(length = 255)
+    private String companyName;
+
+    @Column(length = 512)
+    private String companyWebsite;
+
+    @Column(length = 128)
+    private String companyRegistrationNumber;
+
     @Column(unique = true)
     private String email;
 

@@ -10,4 +10,8 @@ public class AdminSettingsResponse {
     private boolean requireEmailVerify;
     private String defaultRole;
     private int maxUploadsPerDay;
+    private int proMonthlyPrice;
+    private int proYearlyPrice;
+    private int enterpriseMonthlyPrice;
+    private int enterpriseYearlyPrice;
 }

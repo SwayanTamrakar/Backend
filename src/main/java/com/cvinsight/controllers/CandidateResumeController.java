@@ -1,5 +1,6 @@
 package com.cvinsight.controllers;
 
+import com.cvinsight.dtos.ResumeAnalysisResponse;
 import com.cvinsight.dtos.ResumeResponse;
 import com.cvinsight.entities.Resume;
 import com.cvinsight.entities.User;
@@ -8,6 +9,7 @@ import com.cvinsight.respositories.ResumeRepository;
 import com.cvinsight.respositories.UserRepository;
 import com.cvinsight.services.ResumeStorageService;
 import com.cvinsight.services.ResumeTextExtractor;
+import com.cvinsight.services.ScreeningScoreService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -23,6 +25,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Slf4j
 @RestController
@@ -37,6 +40,7 @@ public class CandidateResumeController {
     private final UserRepository userRepository;
     private final ResumeStorageService storageService;
     private final ResumeTextExtractor textExtractor;
+    private final ScreeningScoreService screeningScoreService;
 
     @GetMapping("/resumes")
     public ResponseEntity<List<ResumeResponse>> listResumes(Authentication authentication) {
@@ -180,6 +184,73 @@ public class CandidateResumeController {
         Resume resume = resumeRepository.findByIdAndCandidateEmailIgnoreCase(id, user.getEmail())
                 .orElseThrow(() -> new ResourceNotFoundException("Resume not found"));
         return fileResponse(resume);
+    }
+
+    /**
+     * Candidate self-check: AI reviews their uploaded resume (optional target role / JD).
+     */
+    @PostMapping("/resumes/{id}/analyze")
+    public ResponseEntity<ResumeAnalysisResponse> analyzeOwnResume(
+            Authentication authentication,
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, String> body
+    ) {
+        User user = ensureUser(authentication);
+        Resume resume = resumeRepository.findByIdAndCandidateEmailIgnoreCase(id, user.getEmail())
+                .orElseThrow(() -> new ResourceNotFoundException("Resume not found"));
+
+        if (resume.getStoragePath() == null || resume.getStoragePath().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Resume file is missing. Upload again.");
+        }
+
+        String targetRole = body == null ? "" : body.getOrDefault("targetRole", "");
+        String jobDescription = body == null ? "" : body.getOrDefault("jobDescription", "");
+        if (targetRole == null) targetRole = "";
+        if (jobDescription == null) jobDescription = "";
+
+        try {
+            String text = resume.getExtractedText();
+            if (text == null || text.isBlank() || text.startsWith("Stored file:")) {
+                text = textExtractor.extract(
+                        resume.getFileName(),
+                        storageService.readBytes(resume.getStoragePath())
+                );
+                resume.setExtractedText(text);
+                resumeRepository.save(resume);
+            }
+
+            String context = jobDescription.isBlank()
+                    ? (targetRole.isBlank()
+                        ? "General professional resume quality review for job applications."
+                        : "Target role: " + targetRole)
+                    : jobDescription;
+            String skillsHint = targetRole.isBlank() ? null : targetRole;
+
+            ScreeningScoreService.ScoreResult result = screeningScoreService.isGeminiConfigured()
+                    ? screeningScoreService.scoreWithGeminiRequired(skillsHint, context, text)
+                    : screeningScoreService.score(skillsHint, context, text);
+
+            return ResponseEntity.ok(ResumeAnalysisResponse.builder()
+                    .resumeId(resume.getId())
+                    .jobId(null)
+                    .fileName(resume.getFileName())
+                    .candidateName(resume.getCandidateName())
+                    .candidateEmail(resume.getCandidateEmail())
+                    .score(result.score())
+                    .flags(result.flags())
+                    .aiSummary(result.summary())
+                    .build());
+        } catch (IllegalStateException ex) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+        } catch (ResponseStatusException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Candidate resume AI check failed for {}: {}", user.getEmail(), ex.getMessage(), ex);
+            throw new ResponseStatusException(
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Could not analyze resume: " + ex.getMessage()
+            );
+        }
     }
 
     @GetMapping("/resume/download")

@@ -9,6 +9,7 @@ import com.cvinsight.entities.enums.AuthProvider;
 import com.cvinsight.exceptions.ResourceNotFoundException;
 import com.cvinsight.mapper.UserMapper;
 import com.cvinsight.respositories.UserRepository;
+import com.cvinsight.security.PasswordPolicy;
 import com.cvinsight.services.CloudinaryService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,7 @@ public class ProfileController {
     ) {
         User user = currentUser(authentication);
         if (request.getUsername() != null) user.setUsername(request.getUsername());
+        if (request.getCompanyName() != null) user.setCompanyName(request.getCompanyName());
         if (request.getContact() != null) user.setContact(request.getContact());
         if (request.getAddress() != null) user.setAddress(request.getAddress());
         return ResponseEntity.ok(UserMapper.toDTO(userRepository.save(user)));
@@ -96,6 +98,7 @@ public class ProfileController {
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
             throw new BadRequestException("Current password is incorrect.");
         }
+        PasswordPolicy.validate(request.getNewPassword());
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
         return ResponseEntity.ok("Password updated.");

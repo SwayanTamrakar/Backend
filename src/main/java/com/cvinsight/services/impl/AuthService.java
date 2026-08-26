@@ -11,6 +11,7 @@ import com.cvinsight.respositories.PendingRegistrationRepository;
 import com.cvinsight.respositories.UserRepository;
 import com.cvinsight.security.JwtService;
 import com.cvinsight.security.OtpService;
+import com.cvinsight.security.PasswordPolicy;
 import com.cvinsight.config.MailProperties;
 import com.cvinsight.services.EmailService;
 import lombok.RequiredArgsConstructor;
@@ -45,6 +46,7 @@ public class AuthService {
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new BadRequestException("Password is required.");
         }
+        PasswordPolicy.validate(request.getPassword());
 
         String email = request.getEmail().trim().toLowerCase();
 
@@ -59,9 +61,26 @@ public class AuthService {
         String username = request.getUsername() == null || request.getUsername().isBlank()
                 ? email
                 : request.getUsername().trim();
+        String companyName = request.getCompanyName() == null || request.getCompanyName().isBlank()
+                ? null
+                : request.getCompanyName().trim();
+        String companyWebsite = request.getCompanyWebsite() == null || request.getCompanyWebsite().isBlank()
+                ? null
+                : request.getCompanyWebsite().trim();
+        String companyRegistrationNumber = request.getCompanyRegistrationNumber() == null
+                || request.getCompanyRegistrationNumber().isBlank()
+                ? null
+                : request.getCompanyRegistrationNumber().trim();
+
+        if (role == Role.RECRUITER && companyName == null) {
+            throw new BadRequestException("Company name is required for recruiter registration.");
+        }
 
         PendingRegistration pending = PendingRegistration.builder()
                 .username(username)
+                .companyName(companyName)
+                .companyWebsite(companyWebsite)
+                .companyRegistrationNumber(companyRegistrationNumber)
                 .email(email)
                 .password(passwordEncoder.encode(request.getPassword()))
                 .role(role)
@@ -78,8 +97,12 @@ public class AuthService {
             User user = createUserFromPending(pending);
             repository.save(user);
             pendingRepository.delete(pending);
+            boolean pendingApproval = user.getRole() == Role.RECRUITER
+                    && "Pending".equalsIgnoreCase(user.getStatus());
             return RegisterResponse.builder()
-                    .message("Account created. You can sign in now.")
+                    .message(pendingApproval
+                            ? "Account created. An admin must verify your company before you can post jobs."
+                            : "Account created. You can sign in now.")
                     .requiresOtp(false)
                     .build();
         }
@@ -101,13 +124,19 @@ public class AuthService {
     }
 
     private User createUserFromPending(PendingRegistration pending) {
+        Role role = pending.getRole() == null ? Role.CANDIDATE : pending.getRole();
+        // Recruiters stay Pending until an admin verifies the company.
+        String status = role == Role.RECRUITER ? "Pending" : "Active";
         return User.builder()
                 .username(pending.getUsername())
+                .companyName(pending.getCompanyName())
+                .companyWebsite(pending.getCompanyWebsite())
+                .companyRegistrationNumber(pending.getCompanyRegistrationNumber())
                 .email(pending.getEmail())
                 .password(pending.getPassword())
-                .role(pending.getRole() == null ? Role.CANDIDATE : pending.getRole())
+                .role(role)
                 .authProvider(AuthProvider.LOCAL)
-                .status("Active")
+                .status(status)
                 .build();
     }
 
@@ -243,6 +272,14 @@ public class AuthService {
 
         User user = repository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User with given email not found:" + email));
+
+        String status = user.getStatus() == null ? "Active" : user.getStatus();
+        if ("Suspended".equalsIgnoreCase(status)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN,
+                    "Your account is suspended. Contact the platform admin."
+            );
+        }
 
         String token = jwtService.generateToken(user);
 

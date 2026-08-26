@@ -7,6 +7,7 @@ import com.cvinsight.entities.Job;
 import com.cvinsight.entities.User;
 import com.cvinsight.entities.enums.Role;
 import com.cvinsight.exceptions.ResourceNotFoundException;
+import com.cvinsight.respositories.ApplicationRepository;
 import com.cvinsight.respositories.JobRepository;
 import com.cvinsight.respositories.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,7 @@ public class JobController {
 
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
+    private final ApplicationRepository applicationRepository;
 
     @GetMapping
     public ResponseEntity<List<JobResponse>> listJobs(Authentication authentication) {
@@ -55,14 +57,29 @@ public class JobController {
         if (user.getRole() != Role.RECRUITER && user.getRole() != Role.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only recruiters can post jobs");
         }
+        requireApprovedCompany(user);
+
         if (request.getTitle() == null || request.getTitle().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Title is required");
         }
 
+        String company = nullToEmpty(request.getCompany());
+        if (company.isBlank()) {
+            company = nullToEmpty(user.getCompanyName());
+        }
+        if (company.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Company name is required");
+        }
+        if (request.getLocation() == null || request.getLocation().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Location is required");
+        }
+
         Job job = Job.builder()
                 .title(request.getTitle().trim())
-                .company(nullToEmpty(request.getCompany()))
+                .company(company)
                 .location(nullToEmpty(request.getLocation()))
+                .employmentType(nullToEmpty(request.getEmploymentType()))
+                .experience(nullToEmpty(request.getExperience()))
                 .skillsCsv(skillsToCsv(request.getSkills()))
                 .qualifications(nullToEmpty(request.getQualifications()))
                 .status("Open")
@@ -89,6 +106,7 @@ public class JobController {
                 || !job.getPostedByEmail().equalsIgnoreCase(user.getEmail()))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not your job posting");
         }
+        requireApprovedCompany(user);
 
         String status = request.getStatus() == null ? "" : request.getStatus().trim();
         if (!status.equalsIgnoreCase("Open") && !status.equalsIgnoreCase("Closed")) {
@@ -98,12 +116,35 @@ public class JobController {
         return ResponseEntity.ok(toResponse(jobRepository.save(job)));
     }
 
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteJob(
+            Authentication authentication,
+            @PathVariable Long id
+    ) {
+        User user = currentUser(authentication);
+        Job job = jobRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Job not found"));
+
+        if (user.getRole() == Role.RECRUITER
+                && (job.getPostedByEmail() == null
+                || !job.getPostedByEmail().equalsIgnoreCase(user.getEmail()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not your job posting");
+        }
+        requireApprovedCompany(user);
+
+        applicationRepository.findByJobId(id).forEach(applicationRepository::delete);
+        jobRepository.delete(job);
+        return ResponseEntity.noContent().build();
+    }
+
     private JobResponse toResponse(Job job) {
         return JobResponse.builder()
                 .id(job.getId())
                 .title(job.getTitle())
                 .company(job.getCompany())
                 .location(job.getLocation())
+                .employmentType(job.getEmploymentType())
+                .experience(job.getExperience())
                 .skills(csvToList(job.getSkillsCsv()))
                 .qualifications(job.getQualifications())
                 .status(job.getStatus())
@@ -131,6 +172,35 @@ public class JobController {
                 .map(String::trim)
                 .filter(s -> !s.isBlank())
                 .collect(Collectors.toList());
+    }
+
+    private void requireApprovedCompany(User user) {
+        if (user.getRole() != Role.RECRUITER) {
+            return;
+        }
+        String status = user.getStatus() == null ? "Active" : user.getStatus();
+        if ("Active".equalsIgnoreCase(status)) {
+            return;
+        }
+        if ("Pending".equalsIgnoreCase(status)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Your company registration is pending admin verification. You cannot post or manage jobs until approved."
+            );
+        }
+        if ("Rejected".equalsIgnoreCase(status)) {
+            String reason = user.getCompanyRejectionReason();
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    reason == null || reason.isBlank()
+                            ? "Your company registration was rejected. Contact the admin for details."
+                            : "Your company registration was rejected: " + reason
+            );
+        }
+        throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "Your recruiter account cannot post jobs while status is " + status + "."
+        );
     }
 
     private String nullToEmpty(String value) {

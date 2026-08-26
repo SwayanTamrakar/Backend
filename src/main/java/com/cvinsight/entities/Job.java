@@ -22,6 +22,14 @@ public class Job {
     private String company;
     private String location;
 
+    /** Full-time, Part-time, Contract, Internship */
+    @Column(length = 64)
+    private String employmentType;
+
+    /** e.g. "2+ years building web apps" */
+    @Column(length = 255)
+    private String experience;
+
     @Column(length = 1000)
     private String skillsCsv;
 

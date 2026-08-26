@@ -2,7 +2,7 @@
 # application-local.properties is gitignored — never commit real secrets.
 
 gemini.api.key=YOUR_GEMINI_API_KEY_HERE
-# gemini.model=gemini-3.6-flash
+# gemini.model=gemini-2.0-flash
 
 # Google OAuth (https://console.cloud.google.com/apis/credentials)
 # Create an OAuth 2.0 Client ID (Web application) with:
@@ -22,9 +22,11 @@ secret=YOUR_GOOGLE_CLIENT_SECRET
 # esewa.success.url=http://localhost:5173/payment/success
 # esewa.failure.url=http://localhost:5173/payment/failure
 
-# MAIL (Gmail app password) — required for OTP email verification
-# username=your.email@gmail.com
+# MAIL (Gmail app password) — required for OTP email and Contact form (sent from the website)
+# Use the inbox you want contact messages delivered to, e.g.:
+# username=swayantamrakar612@gmail.com
 # password=YOUR_GMAIL_APP_PASSWORD
+# contact.inbox=swayantamrakar612@gmail.com
 
 # spring.datasource.username=root
 # spring.datasource.password=YOUR_MYSQL_PASSWORD

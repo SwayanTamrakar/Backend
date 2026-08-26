@@ -7,9 +7,11 @@ import com.cvinsight.entities.enums.AuthProvider;
 import com.cvinsight.entities.enums.Role;
 import com.cvinsight.exceptions.ResourceNotFoundException;
 import com.cvinsight.respositories.*;
+import com.cvinsight.security.PasswordPolicy;
 import com.cvinsight.services.SessionService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.apache.coyote.BadRequestException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -95,8 +97,10 @@ public class AdminController {
 
         boolean generatedPassword = request.getPassword() == null || request.getPassword().isBlank();
         String rawPassword = generatedPassword ? "ChangeMe123!" : request.getPassword().trim();
-        if (rawPassword.length() < 6) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 6 characters");
+        try {
+            PasswordPolicy.validate(rawPassword);
+        } catch (BadRequestException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage());
         }
 
         Role role = Role.from(request.getRole());
@@ -147,6 +151,67 @@ public class AdminController {
         logActivity(actorName(authentication), "Updated user access",
                 user.getUsername() + " · " + user.getRole().getLabel() + " · " + user.getStatus());
 
+        return ResponseEntity.ok(toAdminUser(user));
+    }
+
+    @GetMapping("/companies/pending")
+    public ResponseEntity<List<AdminUserResponse>> listPendingCompanies() {
+        return ResponseEntity.ok(userRepository.findAll().stream()
+                .filter(u -> u.getRole() == Role.RECRUITER)
+                .filter(u -> "Pending".equalsIgnoreCase(u.getStatus() == null ? "" : u.getStatus()))
+                .sorted(Comparator.comparing(User::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(this::toAdminUser)
+                .collect(Collectors.toList()));
+    }
+
+    @GetMapping("/companies")
+    public ResponseEntity<List<AdminUserResponse>> listCompanies() {
+        return ResponseEntity.ok(userRepository.findAll().stream()
+                .filter(u -> u.getRole() == Role.RECRUITER)
+                .sorted(Comparator.comparing(User::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(this::toAdminUser)
+                .collect(Collectors.toList()));
+    }
+
+    @PostMapping("/companies/{id}/approve")
+    public ResponseEntity<AdminUserResponse> approveCompany(
+            Authentication authentication,
+            @PathVariable Long id
+    ) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Company account not found"));
+        if (user.getRole() != Role.RECRUITER) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only recruiter/company accounts can be approved.");
+        }
+        user.setStatus("Active");
+        user.setCompanyRejectionReason(null);
+        user = userRepository.save(user);
+        logActivity(actorName(authentication), "Approved company",
+                (user.getCompanyName() == null ? user.getUsername() : user.getCompanyName())
+                        + " · " + user.getEmail());
+        return ResponseEntity.ok(toAdminUser(user));
+    }
+
+    @PostMapping("/companies/{id}/reject")
+    public ResponseEntity<AdminUserResponse> rejectCompany(
+            Authentication authentication,
+            @PathVariable Long id,
+            @RequestBody(required = false) RejectCompanyRequest request
+    ) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Company account not found"));
+        if (user.getRole() != Role.RECRUITER) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only recruiter/company accounts can be rejected.");
+        }
+        String reason = request == null || request.getReason() == null || request.getReason().isBlank()
+                ? "Company details could not be verified."
+                : request.getReason().trim();
+        user.setStatus("Rejected");
+        user.setCompanyRejectionReason(reason);
+        user = userRepository.save(user);
+        logActivity(actorName(authentication), "Rejected company",
+                (user.getCompanyName() == null ? user.getUsername() : user.getCompanyName())
+                        + " · " + user.getEmail() + " · " + reason);
         return ResponseEntity.ok(toAdminUser(user));
     }
 
@@ -236,6 +301,10 @@ public class AdminController {
 
     @GetMapping("/oversight")
     public ResponseEntity<Map<String, Object>> oversight() {
+        Map<Long, Job> jobsById = jobRepository.findAll().stream()
+                .filter(j -> j.getId() != null)
+                .collect(Collectors.toMap(Job::getId, j -> j, (a, b) -> a));
+
         List<Application> flagged = applicationRepository.findAll().stream()
                 .filter(a -> a.getFlagsCsv() != null && !a.getFlagsCsv().isBlank())
                 .sorted(Comparator.comparing(Application::getId).reversed())
@@ -243,29 +312,54 @@ public class AdminController {
                 .toList();
 
         List<Map<String, Object>> checks = new ArrayList<>();
-        long id = 1;
         for (Application app : flagged) {
-            String firstFlag = Arrays.stream(app.getFlagsCsv().split("\\|"))
+            List<String> flags = Arrays.stream(app.getFlagsCsv().split("\\|"))
                     .map(String::trim)
                     .filter(s -> !s.isBlank())
-                    .findFirst()
-                    .orElse("Review required");
-            checks.add(Map.of(
-                    "id", id++,
-                    "candidate", app.getCandidateName() == null ? app.getCandidateEmail() : app.getCandidateName(),
-                    "check", "Resume authenticity",
-                    "result", firstFlag,
-                    "status", "Review"
-            ));
+                    .toList();
+            String firstFlag = flags.isEmpty() ? "Review required" : flags.get(0);
+            Job job = app.getJobId() == null ? null : jobsById.get(app.getJobId());
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", app.getId());
+            row.put("applicationId", app.getId());
+            row.put("candidate", app.getCandidateName() == null || app.getCandidateName().isBlank()
+                    ? (app.getCandidateEmail() == null ? "Unknown" : app.getCandidateEmail())
+                    : app.getCandidateName());
+            row.put("candidateEmail", app.getCandidateEmail() == null ? "" : app.getCandidateEmail());
+            row.put("resumeName", app.getResumeName() == null ? "" : app.getResumeName());
+            row.put("score", app.getScore());
+            row.put("applicationStatus", app.getStatus() == null ? "Applied" : app.getStatus());
+            row.put("jobTitle", job == null || job.getTitle() == null ? "Unknown role" : job.getTitle());
+            row.put("company", job == null || job.getCompany() == null ? "" : job.getCompany());
+            row.put("location", job == null || job.getLocation() == null ? "" : job.getLocation());
+            row.put("check", "Resume authenticity");
+            row.put("result", firstFlag);
+            row.put("flags", flags);
+            row.put("aiSummary", app.getAiSummary() == null ? "" : app.getAiSummary());
+            row.put("appliedAt", app.getAppliedAt() == null ? "" : app.getAppliedAt().toString());
+            row.put("status", "Review");
+            checks.add(row);
         }
         if (checks.isEmpty()) {
-            checks.add(Map.of(
-                    "id", 1,
-                    "candidate", "—",
-                    "check", "System scan",
-                    "result", "No flagged applications",
-                    "status", "Clear"
-            ));
+            Map<String, Object> empty = new LinkedHashMap<>();
+            empty.put("id", 0);
+            empty.put("applicationId", 0);
+            empty.put("candidate", "—");
+            empty.put("candidateEmail", "");
+            empty.put("resumeName", "");
+            empty.put("score", 0);
+            empty.put("applicationStatus", "—");
+            empty.put("jobTitle", "—");
+            empty.put("company", "");
+            empty.put("location", "");
+            empty.put("check", "System scan");
+            empty.put("result", "No flagged applications");
+            empty.put("flags", List.of());
+            empty.put("aiSummary", "");
+            empty.put("appliedAt", "");
+            empty.put("status", "Clear");
+            checks.add(empty);
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -301,10 +395,26 @@ public class AdminController {
         if (request.getMaxUploadsPerDay() != null) {
             settings.setMaxUploadsPerDay(Math.max(1, request.getMaxUploadsPerDay()));
         }
+        if (request.getProMonthlyPrice() != null) {
+            settings.setProMonthlyPrice(Math.max(1, request.getProMonthlyPrice()));
+        }
+        if (request.getProYearlyPrice() != null) {
+            settings.setProYearlyPrice(Math.max(1, request.getProYearlyPrice()));
+        }
+        if (request.getEnterpriseMonthlyPrice() != null) {
+            settings.setEnterpriseMonthlyPrice(Math.max(1, request.getEnterpriseMonthlyPrice()));
+        }
+        if (request.getEnterpriseYearlyPrice() != null) {
+            settings.setEnterpriseYearlyPrice(Math.max(1, request.getEnterpriseYearlyPrice()));
+        }
         settings = settingsRepository.save(settings);
 
         logActivity(actorName(authentication), "Updated system access settings",
-                "Default role " + settings.getDefaultRole() + " · max uploads " + settings.getMaxUploadsPerDay() + "/day");
+                "Default role " + settings.getDefaultRole()
+                        + " · Pro NPR " + settings.getProMonthlyPrice() + "/mo · "
+                        + settings.getProYearlyPrice() + "/yr"
+                        + " · Enterprise NPR " + settings.getEnterpriseMonthlyPrice() + "/mo · "
+                        + settings.getEnterpriseYearlyPrice() + "/yr");
 
         return ResponseEntity.ok(toSettings(settings));
     }
@@ -375,6 +485,14 @@ public class AdminController {
                 .requireEmailVerify(s.isRequireEmailVerify())
                 .defaultRole(s.getDefaultRole())
                 .maxUploadsPerDay(s.getMaxUploadsPerDay())
+                .proMonthlyPrice(s.getProMonthlyPrice() == null || s.getProMonthlyPrice() <= 0
+                        ? 3499 : s.getProMonthlyPrice())
+                .proYearlyPrice(s.getProYearlyPrice() == null || s.getProYearlyPrice() <= 0
+                        ? 34990 : s.getProYearlyPrice())
+                .enterpriseMonthlyPrice(s.getEnterpriseMonthlyPrice() == null || s.getEnterpriseMonthlyPrice() <= 0
+                        ? 9999 : s.getEnterpriseMonthlyPrice())
+                .enterpriseYearlyPrice(s.getEnterpriseYearlyPrice() == null || s.getEnterpriseYearlyPrice() <= 0
+                        ? 99990 : s.getEnterpriseYearlyPrice())
                 .build();
     }
 
@@ -385,6 +503,10 @@ public class AdminController {
                 .email(user.getEmail())
                 .role(user.getRole() == null ? Role.CANDIDATE.getLabel() : user.getRole().getLabel())
                 .status(user.getStatus() == null ? "Active" : user.getStatus())
+                .companyName(user.getCompanyName())
+                .companyWebsite(user.getCompanyWebsite())
+                .companyRegistrationNumber(user.getCompanyRegistrationNumber())
+                .companyRejectionReason(user.getCompanyRejectionReason())
                 .build();
     }
 

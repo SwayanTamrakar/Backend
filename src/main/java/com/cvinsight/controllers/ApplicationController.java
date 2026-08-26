@@ -125,10 +125,20 @@ public class ApplicationController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This job is closed");
         }
 
-        boolean alreadyApplied = applicationRepository.findByCandidateEmailIgnoreCase(user.getEmail()).stream()
-                .anyMatch(a -> jobId.equals(a.getJobId()));
-        if (alreadyApplied) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "You already applied to this job.");
+        // Allow re-apply only when the previous attempt was rejected.
+        List<Application> existingForJob = applicationRepository.findByCandidateEmailIgnoreCase(user.getEmail()).stream()
+                .filter(a -> jobId.equals(a.getJobId()))
+                .toList();
+
+        Application appToUpdate = null;
+        if (!existingForJob.isEmpty()) {
+            appToUpdate = existingForJob.stream()
+                    .max(Comparator.comparing(Application::getId))
+                    .orElse(existingForJob.get(0));
+
+            if (!"Rejected".equalsIgnoreCase(appToUpdate.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "You already applied to this job.");
+            }
         }
 
         Resume resume = resolveResumeForApply(user.getEmail(), resumeId);
@@ -147,25 +157,81 @@ public class ApplicationController {
                 resumeText
         );
 
+        int score = scoreResult.score();
+        boolean shortlistEligible = score >= 40;
+        String status = shortlistEligible ? "Shortlisted" : "Under Review";
+        List<String> flags = shortlistEligible
+                ? List.of()
+                : withSuspiciousFlag(scoreResult.flags(), score);
+        String summary = scoreResult.summary();
+        if (!shortlistEligible && (summary == null || summary.isBlank())) {
+            summary = "Match score " + score + "% is below 40%. Routed to suspicious resume review.";
+        } else if (!shortlistEligible) {
+            summary = summary + " Routed to suspicious resume review (score below 40%).";
+        } else if (summary == null || summary.isBlank()) {
+            summary = "Match score " + score + "%. Automatically shortlisted.";
+        } else {
+            summary = summary + " Automatically shortlisted (score 40% or higher).";
+        }
+
+        if (appToUpdate != null) {
+            appToUpdate.setResumeName(resumeName);
+            appToUpdate.setScore(score);
+            appToUpdate.setStatus(status);
+            appToUpdate.setFlagsCsv(String.join("|", flags));
+            appToUpdate.setAiSummary(summary);
+            appToUpdate.setResumeText(resumeText == null ? "" : resumeText);
+            appToUpdate.setAppliedAt(LocalDate.now());
+            appToUpdate.setCandidateName(user.getUsername() == null ? user.getEmail() : user.getUsername());
+
+            appToUpdate = applicationRepository.save(appToUpdate);
+            notify(user.getEmail(),
+                    shortlistEligible ? "Application shortlisted" : "Application needs review",
+                    shortlistEligible
+                            ? "Your application for " + job.getTitle() + " scored " + score
+                            + "% and was shortlisted."
+                            : "Your application for " + job.getTitle() + " scored " + score
+                            + "% and was sent for suspicious resume review.");
+
+            return ResponseEntity.status(HttpStatus.OK).body(toResponse(appToUpdate));
+        }
+
         Application app = Application.builder()
                 .jobId(job.getId())
                 .candidateName(user.getUsername() == null ? user.getEmail() : user.getUsername())
                 .candidateEmail(user.getEmail())
                 .resumeName(resumeName)
-                .score(scoreResult.score())
-                .status("Under Review")
-                .flagsCsv(String.join("|", scoreResult.flags()))
-                .aiSummary(scoreResult.summary())
+                .score(score)
+                .status(status)
+                .flagsCsv(String.join("|", flags))
+                .aiSummary(summary)
                 .resumeText(resumeText == null ? "" : resumeText)
                 .appliedAt(LocalDate.now())
                 .build();
         app = applicationRepository.save(app);
 
         notify(user.getEmail(),
-                "Application under review",
-                "Your application for " + job.getTitle() + " is now Under Review.");
+                shortlistEligible ? "Application shortlisted" : "Application needs review",
+                shortlistEligible
+                        ? "Your application for " + job.getTitle() + " scored " + score
+                        + "% and was shortlisted."
+                        : "Your application for " + job.getTitle() + " scored " + score
+                        + "% and was sent for suspicious resume review.");
 
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(app));
+    }
+
+    private List<String> withSuspiciousFlag(List<String> aiFlags, int score) {
+        List<String> flags = new java.util.ArrayList<>();
+        flags.add("Suspicious resume — match score below 40% (" + score + "%)");
+        if (aiFlags != null) {
+            for (String flag : aiFlags) {
+                if (flag != null && !flag.isBlank() && flags.stream().noneMatch(f -> f.equalsIgnoreCase(flag))) {
+                    flags.add(flag.trim());
+                }
+            }
+        }
+        return flags;
     }
 
     private ApplicationResponse toResponse(Application app) {

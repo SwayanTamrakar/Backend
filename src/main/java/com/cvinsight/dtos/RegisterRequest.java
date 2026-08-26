@@ -17,6 +17,14 @@ public class RegisterRequest {
 
     private String username;
 
+    /** Required when registering as Recruiter. */
+    private String companyName;
+
+    /** Optional supporting details for admin company verification. */
+    private String companyWebsite;
+
+    private String companyRegistrationNumber;
+
     private Role role;
 
     private AuthProvider authProvider;

@@ -20,12 +20,16 @@ public class GeminiClient {
     @Value("${gemini.api.key:}")
     private String apiKey;
 
-    @Value("${gemini.model:gemini-3.6-flash}")
+    @Value("${gemini.model:gemini-2.0-flash}")
     private String model;
 
     private static final Pattern TEXT_PATTERN = Pattern.compile(
             "\"text\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"",
             Pattern.DOTALL
+    );
+    private static final Pattern RETRY_DELAY_PATTERN = Pattern.compile(
+            "\"retryDelay\"\\s*:\\s*\"(\\d+)s\"",
+            Pattern.CASE_INSENSITIVE
     );
 
     public boolean isConfigured() {
@@ -68,9 +72,8 @@ public class GeminiClient {
                         .retrieve()
                         .onStatus(status -> status.value() >= 400, (req, res) -> {
                             String errBody = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                            throw new IllegalStateException(
-                                    "Gemini HTTP " + res.getStatusCode().value() + ": " + errBody
-                            );
+                            int code = res.getStatusCode().value();
+                            throw new IllegalStateException(friendlyHttpError(code, errBody));
                         })
                         .body(String.class);
 
@@ -86,12 +89,17 @@ public class GeminiClient {
             } catch (Exception ex) {
                 lastError = ex;
                 String msg = ex.getMessage() == null ? "" : ex.getMessage();
-                boolean retryable = msg.contains("503") || msg.contains("UNAVAILABLE") || msg.contains("high demand");
+                boolean quota = isQuotaMessage(msg);
+                boolean retryable = quota
+                        || msg.contains("503")
+                        || msg.contains("UNAVAILABLE")
+                        || msg.contains("high demand");
                 if (!retryable || attempt == 3) {
                     break;
                 }
+                long sleepMs = quota ? Math.min(extractRetryMs(msg), 35_000L) : 1500L * attempt;
                 try {
-                    Thread.sleep(1500L * attempt);
+                    Thread.sleep(sleepMs);
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     break;
@@ -102,6 +110,46 @@ public class GeminiClient {
                 lastError == null ? "Gemini request failed." : lastError.getMessage(),
                 lastError
         );
+    }
+
+    public static boolean isQuotaMessage(String message) {
+        if (message == null) return false;
+        String m = message.toLowerCase();
+        return m.contains("429")
+                || m.contains("quota")
+                || m.contains("resource_exhausted")
+                || m.contains("rate limit");
+    }
+
+    private String friendlyHttpError(int code, String errBody) {
+        if (code == 429 || (errBody != null && isQuotaMessage(errBody))) {
+            long seconds = Math.max(30L, extractRetryMs(errBody) / 1000L);
+            return "Gemini free-tier quota exceeded for model " + model
+                    + ". Wait about " + seconds + "s and try again, or set gemini.model=gemini-2.0-flash"
+                    + " in application-local.properties (or upgrade billing at ai.google.dev).";
+        }
+        if (code == 404) {
+            return "Gemini model not found: " + model
+                    + ". Set gemini.model to a valid model (e.g. gemini-2.0-flash) in application-local.properties.";
+        }
+        String trimmed = errBody == null ? "" : errBody.replaceAll("\\s+", " ").trim();
+        if (trimmed.length() > 280) {
+            trimmed = trimmed.substring(0, 277) + "...";
+        }
+        return "Gemini HTTP " + code + (trimmed.isBlank() ? "" : ": " + trimmed);
+    }
+
+    private long extractRetryMs(String body) {
+        if (body == null) return 30_000L;
+        Matcher matcher = RETRY_DELAY_PATTERN.matcher(body);
+        if (matcher.find()) {
+            try {
+                return Long.parseLong(matcher.group(1)) * 1000L;
+            } catch (NumberFormatException ignored) {
+                // fall through
+            }
+        }
+        return 30_000L;
     }
 
     /** Keeps a stalled Gemini call from holding the request thread indefinitely. */

@@ -5,6 +5,7 @@ import com.cvinsight.entities.User;
 import com.cvinsight.entities.enums.AuthProvider;
 import com.cvinsight.mapper.UserMapper;
 import com.cvinsight.respositories.UserRepository;
+import com.cvinsight.security.PasswordPolicy;
 import com.cvinsight.services.SessionService;
 import com.cvinsight.services.impl.AuthService;
 import com.cvinsight.config.GoogleOAuthProperties;
@@ -127,6 +128,7 @@ public class AuthController {
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
             throw new BadRequestException("Current password is incorrect.");
         }
+        PasswordPolicy.validate(request.getNewPassword());
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
         return ResponseEntity.ok("Password updated.");

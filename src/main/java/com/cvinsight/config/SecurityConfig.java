@@ -54,10 +54,12 @@ public class SecurityConfig {
                                 "/auth/google/enabled",
                                 "/auth/otp/enabled"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.POST, "/contact").permitAll()
                         .requestMatchers("/oauth2/**", "/login/oauth2/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/jobs").hasAnyRole("RECRUITER", "ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/jobs/**").hasAnyRole("RECRUITER", "ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/jobs/**").hasAnyRole("RECRUITER", "ADMIN")
                         .requestMatchers("/screening/**").hasAnyRole("RECRUITER", "ADMIN")
                         .requestMatchers(
                                 "/candidate/resume",
@@ -68,6 +70,7 @@ public class SecurityConfig {
                         .requestMatchers("/candidate/**").hasAnyRole("CANDIDATE", "ADMIN")
                         .requestMatchers("/resumes", "/resumes/**").hasAnyRole("RECRUITER", "ADMIN")
                         .requestMatchers("/chat/**").hasAnyRole("CANDIDATE", "RECRUITER", "ADMIN")
+                        .requestMatchers("/payments/plans").permitAll()
                         .requestMatchers("/payments/**").authenticated()
                         .requestMatchers(
                                 "/auth/me",

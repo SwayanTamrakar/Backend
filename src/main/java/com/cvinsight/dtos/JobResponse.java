@@ -12,6 +12,8 @@ public class JobResponse {
     private String title;
     private String company;
     private String location;
+    private String employmentType;
+    private String experience;
     private List<String> skills;
     private String qualifications;
     private String status;

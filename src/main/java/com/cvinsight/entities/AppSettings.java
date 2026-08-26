@@ -27,4 +27,20 @@ public class AppSettings {
 
     @Builder.Default
     private int maxUploadsPerDay = 50;
+
+    /** NPR — Pro monthly subscription. */
+    @Builder.Default
+    private Integer proMonthlyPrice = 3499;
+
+    /** NPR — Pro yearly subscription. */
+    @Builder.Default
+    private Integer proYearlyPrice = 34990;
+
+    /** NPR — Enterprise monthly subscription. */
+    @Builder.Default
+    private Integer enterpriseMonthlyPrice = 9999;
+
+    /** NPR — Enterprise yearly subscription. */
+    @Builder.Default
+    private Integer enterpriseYearlyPrice = 99990;
 }

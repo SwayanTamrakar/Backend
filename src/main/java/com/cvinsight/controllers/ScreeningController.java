@@ -80,16 +80,34 @@ public class ScreeningController {
     }
 
     @GetMapping("/verification/{applicationId}")
-    public ResponseEntity<Map<String, Object>> verification(@PathVariable Long applicationId) {
+    public ResponseEntity<Map<String, Object>> verification(
+            @PathVariable Long applicationId,
+            @RequestParam(value = "refresh", required = false, defaultValue = "false") boolean refresh
+    ) {
         Application app = applicationRepository.findById(applicationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Application not found"));
 
         List<String> flags = flags(app.getFlagsCsv());
-        ScreeningScoreService.ScoreResult refreshed = screeningScoreService.score(
-                null,
-                "",
-                app.getResumeText()
-        );
+        String summary = app.getAiSummary();
+
+        // Never block navigation with Gemini — only re-score when the client asks for refresh.
+        if (refresh && app.getResumeText() != null && !app.getResumeText().isBlank()) {
+            ScreeningScoreService.ScoreResult refreshed = screeningScoreService.score(
+                    null,
+                    "",
+                    app.getResumeText()
+            );
+            flags = refreshed.flags().isEmpty() ? flags : refreshed.flags();
+            summary = refreshed.summary().isBlank()
+                    ? "Verification complete for " + app.getCandidateName()
+                    : refreshed.summary();
+            app.setFlagsCsv(String.join("|", flags));
+            app.setAiSummary(summary);
+            if (refreshed.score() > 0) {
+                app.setScore(refreshed.score());
+            }
+            applicationRepository.save(app);
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("applicationId", app.getId());
@@ -98,10 +116,10 @@ public class ScreeningController {
         body.put("resumeName", app.getResumeName());
         body.put("score", app.getScore());
         body.put("status", app.getStatus());
-        body.put("flags", flags.isEmpty() ? refreshed.flags() : flags);
-        body.put("summary", refreshed.summary().isBlank()
-                ? "Verification complete for " + app.getCandidateName()
-                : refreshed.summary());
+        body.put("flags", flags);
+        body.put("summary", summary == null || summary.isBlank()
+                ? "No AI summary stored yet. Use Re-run verification to analyze this resume."
+                : summary);
         return ResponseEntity.ok(body);
     }
 

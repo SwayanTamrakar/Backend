@@ -7,6 +7,7 @@ import com.cvinsight.respositories.PaymentRecordRepository;
 import com.cvinsight.respositories.UserRepository;
 import com.cvinsight.services.EsewaPaymentService;
 import com.cvinsight.services.KhaltiPaymentService;
+import com.cvinsight.services.PricingConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +20,7 @@ import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -31,16 +33,21 @@ public class PaymentController {
     private final UserRepository userRepository;
     private final KhaltiPaymentService khaltiPaymentService;
     private final EsewaPaymentService esewaPaymentService;
+    private final PricingConfigService pricingConfigService;
 
-    private static final Map<String, Integer> PLAN_AMOUNTS = Map.of(
-            "pro", 999,
-            "enterprise", 2499
-    );
+    private static final Set<String> VALID_PLANS = Set.of("pro", "pro-year", "enterprise", "enterprise-year");
 
     private static final Map<String, String> PLAN_NAMES = Map.of(
-            "pro", "Pro",
-            "enterprise", "Enterprise"
+            "pro", "Pro (Monthly)",
+            "pro-year", "Pro (Yearly)",
+            "enterprise", "Enterprise (Monthly)",
+            "enterprise-year", "Enterprise (Yearly)"
     );
+
+    @GetMapping("/plans")
+    public ResponseEntity<Map<String, Object>> listPlans() {
+        return ResponseEntity.ok(pricingConfigService.publicPlansPayload());
+    }
 
     @PostMapping("/khalti/init")
     public ResponseEntity<Map<String, String>> khaltiInit(
@@ -52,7 +59,7 @@ public class PaymentController {
         if (plan.equalsIgnoreCase(user.getSubscriptionPlan() == null ? "" : user.getSubscriptionPlan())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "You already have this subscription plan.");
         }
-        int amount = PLAN_AMOUNTS.get(plan);
+        int amount = pricingConfigService.amountForPlan(plan);
         String purchaseOrderId = "cvi-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
         if (!khaltiPaymentService.isConfigured()) {
@@ -65,7 +72,7 @@ public class PaymentController {
         try {
             KhaltiPaymentService.InitiateResult result = khaltiPaymentService.initiate(
                     purchaseOrderId,
-                    "CV Insight " + PLAN_NAMES.get(plan) + " Plan",
+                    "CV Insight " + PLAN_NAMES.get(plan),
                     amount,
                     user.getUsername(),
                     user.getEmail(),
@@ -107,7 +114,7 @@ public class PaymentController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "You already have this subscription plan.");
         }
         String transactionUuid = "cvi-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        int amount = PLAN_AMOUNTS.get(plan);
+        int amount = pricingConfigService.amountForPlan(plan);
 
         paymentRecordRepository.save(PaymentRecord.builder()
                 .userEmail(user.getEmail())
@@ -217,7 +224,7 @@ public class PaymentController {
             record.setStatus("COMPLETED");
             record.setPaidAt(LocalDateTime.now());
             if (record.getAmount() == null) {
-                record.setAmount(PLAN_AMOUNTS.get(record.getPlan()));
+                record.setAmount(pricingConfigService.amountForPlan(record.getPlan()));
             }
             paymentRecordRepository.save(record);
         }
@@ -271,8 +278,8 @@ public class PaymentController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "plan is required");
         }
         String normalized = plan.trim().toLowerCase();
-        if (!PLAN_AMOUNTS.containsKey(normalized)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid plan. Use pro or enterprise.");
+        if (!VALID_PLANS.contains(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid plan. Use pro, pro-year, enterprise, or enterprise-year.");
         }
         return normalized;
     }

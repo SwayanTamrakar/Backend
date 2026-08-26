@@ -11,6 +11,10 @@ public class AdminUserResponse {
     private String email;
     private String role;
     private String status;
+    private String companyName;
+    private String companyWebsite;
+    private String companyRegistrationNumber;
+    private String companyRejectionReason;
     /** Only set on create — temporary login password when one was generated. */
     private String temporaryPassword;
 }

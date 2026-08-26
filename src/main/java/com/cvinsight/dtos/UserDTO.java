@@ -14,6 +14,10 @@ import lombok.NoArgsConstructor;
 public class UserDTO {
     private Long id;
     private String username;
+    private String companyName;
+    private String companyWebsite;
+    private String companyRegistrationNumber;
+    private String companyRejectionReason;
     private String email;
     private String contact;
     private String address;

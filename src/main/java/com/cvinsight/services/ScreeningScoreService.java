@@ -40,8 +40,8 @@ public class ScreeningScoreService {
     }
 
     /**
-     * Used for recruiter rankings where an actual Gemini assessment is required.
-     * Unlike score(), this never silently substitutes a keyword score.
+     * Prefers Gemini. On quota / rate-limit errors, falls back to heuristic scoring
+     * so candidates and recruiters are not blocked mid-demo.
      */
     public ScoreResult scoreWithGeminiRequired(
             String jobSkillsCsv,
@@ -51,7 +51,24 @@ public class ScreeningScoreService {
         if (!geminiClient.isConfigured()) {
             throw new IllegalStateException("Gemini API key is not configured.");
         }
-        return scoreWithGemini(jobSkillsCsv, jobDescriptionOrQualifications, resumeText);
+        try {
+            return scoreWithGemini(jobSkillsCsv, jobDescriptionOrQualifications, resumeText);
+        } catch (Exception ex) {
+            String msg = ex.getMessage() == null ? "" : ex.getMessage();
+            if (GeminiClient.isQuotaMessage(msg)) {
+                log.warn("Gemini quota hit — using heuristic score: {}", msg);
+                ScoreResult fallback = scoreHeuristic(jobSkillsCsv, jobDescriptionOrQualifications, resumeText);
+                return new ScoreResult(
+                        fallback.score(),
+                        fallback.flags(),
+                        fallback.summary()
+                                + " (Temporary local score — Gemini free-tier quota was exceeded. Retry in about 30s.)"
+                );
+            }
+            throw ex instanceof IllegalStateException ise
+                    ? ise
+                    : new IllegalStateException(msg.isBlank() ? "Gemini scoring failed." : msg, ex);
+        }
     }
 
     private ScoreResult scoreWithGemini(
